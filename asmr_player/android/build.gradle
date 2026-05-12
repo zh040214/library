@@ -1,0 +1,68 @@
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.buildDir = "../build"
+subprojects {
+    project.buildDir = "${rootProject.buildDir}/${project.name}"
+}
+
+// AGP 8+：为未声明 namespace 的 library 从 Manifest 回填；并为各模块统一 JVM 17，避免与 Kotlin 目标不一致。
+// 必须在 evaluationDependsOn(":app") 之前注册 afterEvaluate。
+subprojects { subproject ->
+    subproject.afterEvaluate {
+        def hasLib = subproject.plugins.hasPlugin("com.android.library")
+        def hasApp = subproject.plugins.hasPlugin("com.android.application")
+        if (!hasLib && !hasApp) {
+            return
+        }
+        def androidExt = subproject.extensions.findByName("android")
+        if (androidExt == null) {
+            return
+        }
+
+        androidExt.compileOptions {
+            sourceCompatibility = JavaVersion.VERSION_17
+            targetCompatibility = JavaVersion.VERSION_17
+        }
+
+        try {
+            def kotlinCompile =
+                    Class.forName("org.jetbrains.kotlin.gradle.tasks.KotlinCompile")
+            subproject.tasks.withType(kotlinCompile).configureEach { task ->
+                task.kotlinOptions.jvmTarget = "17"
+            }
+        } catch (ClassNotFoundException ignored) {
+            // 根脚本 classpath 无 Kotlin 时跳过
+        }
+
+        if (!hasLib) {
+            return
+        }
+        def existing = androidExt.namespace
+        if (existing != null && existing.toString().trim()) {
+            return
+        }
+        def manifestFile = subproject.file("src/main/AndroidManifest.xml")
+        if (manifestFile.exists()) {
+            def manifest = new groovy.util.XmlSlurper().parse(manifestFile)
+            def pkg = manifest.@package.text()
+            if (pkg != null && pkg.toString().trim()) {
+                androidExt.namespace = pkg.toString()
+            }
+        } else if (subproject.group != null) {
+            androidExt.namespace = subproject.group.toString()
+        }
+    }
+}
+
+subprojects {
+    project.evaluationDependsOn(":app")
+}
+
+tasks.register("clean", Delete) {
+    delete rootProject.buildDir
+}
